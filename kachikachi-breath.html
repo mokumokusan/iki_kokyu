@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>吐く息のカチカチタイマー</title>
+<meta name="claude:search" content="息を吐いている秒数を測るシンプルなタイマー。開始を押すと0秒から1秒ごとにカチッと音が鳴り、大きな数字が増えていく。終了を押すと吐けた秒数が画面に残る。呼吸法や息止めトレーニング用のストップウォッチのようなもの。">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;700&display=swap">
+<style>
+:root{
+  --bg:#e9efeb; --ink:#1c2b30; --sub:#5d7076; --accent:#2f5d62; --accent-ink:#f4f8f6; --line:#c4d1cb;
+  box-sizing:border-box;
+  padding-top:env(safe-area-inset-top,0px);
+  padding-bottom:env(safe-area-inset-bottom,0px);
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#13201f; --ink:#e4efeb; --sub:#8aa29c; --accent:#7fc4b8; --accent-ink:#0f1d1c; --line:#2b403d;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#13201f; --ink:#e4efeb; --sub:#8aa29c; --accent:#7fc4b8; --accent-ink:#0f1d1c; --line:#2b403d;
+  color-scheme:dark;
+}
+*,*::before,*::after{box-sizing:inherit}
+html,body{height:100%;margin:0}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{
+  background:var(--bg); color:var(--ink);
+  font-family:"Zen Kaku Gothic New","Hiragino Kaku Gothic ProN","Yu Gothic",Meiryo,sans-serif;
+  display:flex; flex-direction:column; align-items:center; justify-content:center;
+  gap:2.5rem; padding:1.5rem; text-align:center;
+}
+.status{margin:0;font-size:1.05rem;color:var(--sub);min-height:1.6em;line-height:1.6}
+.count{display:flex;align-items:baseline;justify-content:center;gap:.4rem}
+#num{
+  font-size:clamp(7rem,38vw,16rem); font-weight:700; line-height:1;
+  font-variant-numeric:tabular-nums; letter-spacing:-.02em;
+  min-width:2ch;
+}
+.unit{font-size:clamp(1.4rem,6vw,2.2rem);color:var(--sub);font-weight:400}
+body.running #num{color:var(--accent)}
+.btns{display:flex;gap:1rem;width:100%;max-width:26rem}
+button{
+  flex:1; font:inherit; font-size:1.25rem; font-weight:700;
+  padding:1.1rem 0; border-radius:999px; cursor:pointer;
+  border:2px solid var(--accent); transition:transform .08s ease, opacity .15s ease;
+}
+button:active:not(:disabled){transform:scale(.97)}
+button:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+#start{background:var(--accent);color:var(--accent-ink)}
+#stop{background:transparent;color:var(--accent)}
+button:disabled{opacity:.35;cursor:default}
+@media (prefers-reduced-motion:reduce){button{transition:none}}
+</style>
+</head>
+<body>
+<p class="status" id="status" aria-live="polite">「開始」を押して、息を吐きはじめてください</p>
+<div class="count" role="timer" aria-label="吐いている秒数">
+  <span id="num">0</span><span class="unit">秒</span>
+</div>
+<div class="btns">
+  <button id="start" type="button">開始</button>
+  <button id="stop" type="button" disabled>終了</button>
+</div>
+<script>
+(function(){
+  var numEl=document.getElementById('num'),
+      statusEl=document.getElementById('status'),
+      startBtn=document.getElementById('start'),
+      stopBtn=document.getElementById('stop'),
+      ctx=null, timer=null, t0=0, last=0, wake=null;
+
+  function click(){
+    if(!ctx) return;
+    var t=ctx.currentTime;
+    var o=ctx.createOscillator(), g=ctx.createGain();
+    o.type='square'; o.frequency.setValueAtTime(1700,t);
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.exponentialRampToValueAtTime(0.35,t+0.002);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+0.035);
+    o.connect(g); g.connect(ctx.destination);
+    o.start(t); o.stop(t+0.05);
+  }
+
+  function tick(){
+    var s=Math.floor((performance.now()-t0)/1000);
+    if(s>last){ last=s; numEl.textContent=s; click(); }
+  }
+
+  function start(){
+    try{
+      if(!ctx){ var AC=window.AudioContext||window.webkitAudioContext; if(AC) ctx=new AC(); }
+      if(ctx && ctx.state==='suspended') ctx.resume();
+    }catch(e){}
+    try{
+      if(navigator.wakeLock) navigator.wakeLock.request('screen').then(function(w){wake=w;}).catch(function(){});
+    }catch(e){}
+    clearInterval(timer);
+    last=0; numEl.textContent='0';
+    t0=performance.now();
+    timer=setInterval(tick,50);
+    document.body.classList.add('running');
+    statusEl.textContent='吐いています';
+    startBtn.disabled=true; stopBtn.disabled=false;
+  }
+
+  function stop(){
+    tick();
+    clearInterval(timer); timer=null;
+    try{ if(wake){ wake.release(); wake=null; } }catch(e){}
+    document.body.classList.remove('running');
+    statusEl.textContent='吐けた秒数';
+    startBtn.disabled=false; stopBtn.disabled=true;
+    startBtn.textContent='もう一度';
+  }
+
+  startBtn.addEventListener('click',start);
+  stopBtn.addEventListener('click',stop);
+})();
+</script>
+</body>
+</html>
