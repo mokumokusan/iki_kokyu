@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>呼吸アプリ 60秒版</title>
+<meta name="claude:search" content="長く息を吐く呼吸法のタイマーアプリ。最初に鈴の音に合わせて「ハー！」と3回吐き、そのあと吐く時間を10秒から60秒まで1秒ずつ伸ばしていく。吐く合間は3秒で整える。円がゆっくり縮んで残り秒数を示し、日本語の掛け声「はい！」が入る。">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@400;700&display=swap">
+<style>
+:root{
+  --bg:#eef3f1; --ink:#1d3a38; --sub:#5d7b78; --ring:#c9dad6; --accent:#2f8f83; --btn-ink:#ffffff;
+  color-scheme:light;
+  box-sizing:border-box;
+  padding-top:env(safe-area-inset-top,0px);
+  padding-bottom:env(safe-area-inset-bottom,0px);
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0f1e22; --ink:#e3f0ed; --sub:#8fb0ab; --ring:#21393c; --accent:#6fd0c0; --btn-ink:#0f1e22;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0f1e22; --ink:#e3f0ed; --sub:#8fb0ab; --ring:#21393c; --accent:#6fd0c0; --btn-ink:#0f1e22;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{
+  background:var(--bg); color:var(--ink);
+  font-family:"Zen Maru Gothic","Hiragino Maru Gothic ProN","Hiragino Sans","Yu Gothic",sans-serif;
+  display:flex; flex-direction:column; align-items:center; justify-content:center;
+  gap:28px; padding:20px; text-align:center;
+}
+.stage{position:relative; width:min(78vw,340px); aspect-ratio:1}
+svg{width:100%; height:100%; transform:rotate(-90deg)}
+.track{fill:none; stroke:var(--ring); stroke-width:10}
+.bar{fill:none; stroke:var(--accent); stroke-width:10; stroke-linecap:round}
+.center{
+  position:absolute; inset:0; display:flex; flex-direction:column;
+  align-items:center; justify-content:center; gap:4px;
+}
+.count{font-size:clamp(64px,22vw,96px); font-weight:700; line-height:1; font-variant-numeric:tabular-nums}
+.phase{font-size:20px; color:var(--sub)}
+.info{font-size:16px; color:var(--sub); min-height:1.6em}
+.info b{color:var(--ink)}
+button{
+  font:inherit; font-size:20px; font-weight:700; border:0; border-radius:999px;
+  padding:16px 44px; background:var(--accent); color:var(--btn-ink); cursor:pointer;
+}
+button:focus-visible{outline:3px solid var(--ink); outline-offset:3px}
+button.stop{background:transparent; color:var(--ink); box-shadow:inset 0 0 0 2px var(--sub)}
+.note{font-size:13px; color:var(--sub); max-width:30em; line-height:1.6}
+</style>
+</head>
+<body>
+  <div class="stage">
+    <svg viewBox="0 0 120 120" aria-hidden="true">
+      <circle class="track" cx="60" cy="60" r="52"/>
+      <circle class="bar" id="bar" cx="60" cy="60" r="52"/>
+    </svg>
+    <div class="center">
+      <div class="count" id="count" aria-live="polite">60</div>
+      <div class="phase" id="phase">準備OK</div>
+    </div>
+  </div>
+  <div class="info" id="info">吐く時間 10秒 → 60秒（1秒ずつ）</div>
+  <button id="btn">はじめる</button>
+  <p class="note">最初に鈴の音に合わせて「ハー！」と3回吐きます。そのあと「はい！」の合図で吐き始め、吐く時間を1秒ずつ伸ばします。整える時間は毎回3秒です。全部で約32分かかります。</p>
+
+<script>
+(function(){
+  var START = 10, END = 60, REST = 3, CIRC = 2 * Math.PI * 52;
+  var bar = document.getElementById('bar');
+  var countEl = document.getElementById('count');
+  var phaseEl = document.getElementById('phase');
+  var infoEl = document.getElementById('info');
+  var btn = document.getElementById('btn');
+  bar.style.strokeDasharray = CIRC;
+  bar.style.strokeDashoffset = 0;
+
+  var ctx = null, token = 0, running = false, wakeLock = null;
+
+  function audio(){
+    if(!ctx){
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if(AC){ ctx = new AC(); }
+    }
+    if(ctx && ctx.state === 'suspended'){ ctx.resume(); }
+    return ctx;
+  }
+
+  // 鈴の音：基音と倍音を重ねて、ゆっくり減衰させる
+  function bell(freq){
+    var c = audio(); if(!c) return;
+    var t = c.currentTime;
+    var parts = [[1,0.5,2.2],[2.76,0.22,1.4],[5.4,0.1,0.8]];
+    parts.forEach(function(p){
+      var o = c.createOscillator(), g = c.createGain();
+      o.type = 'sine'; o.frequency.value = freq * p[0];
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(p[1], t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + p[2]);
+      o.connect(g); g.connect(c.destination);
+      o.start(t); o.stop(t + p[2] + 0.05);
+    });
+  }
+
+  function pickVoice(){
+    try{
+      var vs = window.speechSynthesis.getVoices();
+      for(var i = 0; i < vs.length; i++){
+        var l = (vs[i].lang || '').toLowerCase().replace('_', '-');
+        if(l.indexOf('ja') === 0) return vs[i];
+      }
+    }catch(e){}
+    return null;
+  }
+
+  // ボタンを押した瞬間に音声を「解錠」しておく（ブラウザは操作直後でないと読み上げを許可しないため）
+  function unlockSpeech(){
+    try{
+      if(!('speechSynthesis' in window)) return;
+      window.speechSynthesis.getVoices();
+      var u = new SpeechSynthesisUtterance('はい');
+      u.lang = 'ja-JP'; u.volume = 0;
+      window.speechSynthesis.speak(u);
+    }catch(e){}
+  }
+
+  function say(text, rate){
+    try{
+      if(!('speechSynthesis' in window)) return;
+      var s = window.speechSynthesis;
+      if(s.speaking || s.pending){ s.cancel(); }
+      if(s.paused){ s.resume(); }
+      var u = new SpeechSynthesisUtterance(text);
+      u.lang = 'ja-JP'; u.rate = rate || 1.0; u.pitch = 1.0; u.volume = 1;
+      var v = pickVoice();
+      if(v){ u.voice = v; }
+      s.speak(u);
+    }catch(e){}
+  }
+
+  // 指定ミリ秒待つ。onTick(経過ms) を毎フレーム呼ぶ。停止されたら reject
+  function wait(ms, onTick, my){
+    return new Promise(function(resolve, reject){
+      var t0 = performance.now();
+      function frame(now){
+        if(my !== token){ reject(new Error('stopped')); return; }
+        var el = now - t0;
+        if(onTick) onTick(Math.min(el, ms));
+        if(el >= ms){ resolve(); return; }
+        requestAnimationFrame(frame);
+      }
+      requestAnimationFrame(frame);
+    });
+  }
+
+  function setRing(frac){ bar.style.strokeDashoffset = CIRC * (1 - frac); }
+
+  function showCountdown(totalSec, label){
+    var spoken = -1;
+    return function(el){
+      var left = Math.max(0, Math.ceil((totalSec * 1000 - el) / 1000));
+      if(left !== spoken && left > 0){ spoken = left; say(String(left), 1.3); }
+      countEl.textContent = left;
+      setRing(1 - el / (totalSec * 1000));
+      phaseEl.textContent = label;
+    };
+  }
+
+  function rest(my){
+    phaseEl.textContent = '整える';
+    return wait(REST * 1000, function(el){
+      countEl.textContent = Math.max(0, Math.ceil((REST * 1000 - el) / 1000));
+      setRing(el / (REST * 1000));
+    }, my);
+  }
+
+  async function session(my){
+    // 1) ハー！を3回（鈴の音：低め → 真ん中 → 高め）
+    var pitches = [660, 880, 1175];
+    for(var i = 0; i < 3; i++){
+      infoEl.innerHTML = '<b>ハー！</b> ' + (i + 1) + ' / 3';
+      bell(pitches[i]);
+      countEl.textContent = '';
+      phaseEl.textContent = 'ハー！';
+      setRing(1);
+      await wait(3000, null, my);
+    }
+    // 2) 呼吸を整える
+    await rest(my);
+
+    // 3) 10秒 → 60秒、1秒ずつ伸ばす
+    for(var n = START; n <= END; n++){
+      infoEl.innerHTML = '吐く時間 <b>' + n + '秒</b>（' + (n - START + 1) + ' / ' + (END - START + 1) + '）';
+      say('はい！');
+      await wait(900, function(){ setRing(1); countEl.textContent = n; phaseEl.textContent = '吐く'; }, my);
+      await wait(n * 1000, showCountdown(n, '吐く'), my);
+      if(n < END){ await rest(my); }
+    }
+    bell(660); setTimeout(function(){ bell(880); }, 300); setTimeout(function(){ bell(1175); }, 600);
+    say('おつかれさまでした');
+    infoEl.textContent = 'おつかれさまでした';
+    countEl.textContent = '✓';
+    phaseEl.textContent = '完了';
+    setRing(1);
+  }
+
+  async function lockScreen(){
+    try{
+      if('wakeLock' in navigator){ wakeLock = await navigator.wakeLock.request('screen'); }
+    }catch(e){}
+  }
+  function unlockScreen(){
+    try{ if(wakeLock){ wakeLock.release(); wakeLock = null; } }catch(e){}
+  }
+
+  function reset(){
+    running = false; btn.textContent = 'はじめる'; btn.classList.remove('stop');
+    unlockScreen();
+  }
+
+  btn.addEventListener('click', function(){
+    if(running){
+      token++;
+      try{ window.speechSynthesis.cancel(); }catch(e){}
+      reset();
+      countEl.textContent = END; phaseEl.textContent = '準備OK'; setRing(1);
+      infoEl.textContent = '吐く時間 10秒 → 60秒（1秒ずつ）';
+      return;
+    }
+    audio();
+    unlockSpeech();
+    running = true; btn.textContent = 'とめる'; btn.classList.add('stop');
+    lockScreen();
+    var my = ++token;
+    session(my).then(reset).catch(function(){ if(my === token){ reset(); } });
+  });
+})();
+</script>
+</body>
+</html>
